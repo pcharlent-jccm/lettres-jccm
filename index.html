@@ -1,0 +1,1010 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Lettres de félicitations JCCM</title>
+<link rel="stylesheet" href="lib/fonts.css">
+<script src="lib/preact.umd.js"></script>
+<script src="lib/htm.umd.js"></script>
+<script src="lib/pdf.min.js"></script>
+<script src="lib/pdf.worker.min.js"></script>
+<script src="lib/jszip.min.js"></script>
+<script src="lib/tesseract.min.js"></script>
+<script src="lib/html2canvas.min.js"></script>
+<script src="lib/jspdf.umd.min.js"></script>
+<script src="lib/logo.js"></script>
+<style>
+body{margin:0;background:#f4f4f2;color:#000;font-family:'PP Mori',-apple-system,'Segoe UI',sans-serif}
+a{color:#000}a:hover{color:#4d4d4d}
+.jc-btn:hover{opacity:.85}
+.jc-btn:active{transform:scale(.97)}
+.jc-btn[disabled]{opacity:.5;cursor:progress}
+.jc-edit{outline:none;border-radius:3px;min-height:1em}
+.jc-edit:hover{box-shadow:0 0 0 3px #f4f4f2,0 0 0 4px #cccccc}
+.jc-edit:focus{box-shadow:0 0 0 3px #fff,0 0 0 5px #000}
+.jc-edit:empty::before{content:attr(data-ph);display:inline-block;color:#5c4400;background:#f5f0c7;border-radius:4px;padding:0 6px;font-weight:600}
+.jc-sig::first-line{font-weight:700}
+details>summary{cursor:pointer}
+.jc-exporting .jc-edit:empty::before{content:none !important}
+.jc-exporting .jc-edit,.jc-exporting .jc-edit:hover,.jc-exporting .jc-edit:focus{box-shadow:none !important}
+.jc-exporting .jc-page{box-shadow:none !important}
+@media print{
+  @page{size:A4;margin:0}
+  html,body{background:#fff !important;margin:0 !important}
+  .jc-panel,.jc-noprint,.jc-skip,.jc-meas{display:none !important}
+  .jc-root,.jc-wrap,.jc-preview,.jc-letter{display:block !important;padding:0 !important;margin:0 !important;gap:0 !important;background:#fff !important;max-width:none !important;min-height:0 !important;overflow:visible !important}
+  .jc-page{box-shadow:none !important;width:210mm !important;height:297mm !important;overflow:hidden !important;margin:0 !important;break-after:page;page-break-after:always}
+  .jc-edit,.jc-edit:hover,.jc-edit:focus{box-shadow:none !important}
+  .jc-edit:empty::before{content:none !important}
+}
+</style>
+</head>
+<body>
+<div id="app"></div>
+<script>
+(function () {
+var h = preact.h;
+var html = htm.bind(h);
+
+var JC_MONTHS = '(janvier|février|fevrier|mars|avril|mai|juin|juillet|août|aout|septembre|octobre|novembre|décembre|decembre)';
+var JC_START = /^(cher|chère|chers|chères|madame|monsieur|mesdames|messieurs|bonjour|bonsoir|salut|allo|allô|dear|hello|hi)\b/i;
+var JC_SAL = /^(cher|chère|chers|chères|madame|monsieur|mesdames|messieurs|bonjour|bonsoir|salut|allo|allô|dear|hello|hi)\b.{0,100}[,:!]$/i;
+var JC_DATE = new RegExp('^((montréal|montreal)\\b.*\\b20\\d\\d\\b|(le\\s+)?\\d{1,2}(er)?\\s+' + JC_MONTHS + '\\s+20\\d\\d)', 'i');
+var JC_DATELINE = new RegExp('^(((montréal|montreal|québec|quebec)\\s*,?\\s*)?(le\\s+)?\\d{1,2}(er)?\\s+' + JC_MONTHS + '\\s+20\\d\\d)\\s*\\.?$', 'i');
+var JC_OBJET = /^(objet|object|re|subject)\s*:/i;
+var JC_CLOSING = /(cordialement|salutations|veuillez agréer|veuillez recevoir|recevez,|bien à (vous|toi)|au plaisir|sincèrement|sincerely|best regards|kind regards|mes sentiments|ma considération|mes meilleurs)/i;
+var JC_SEP = /^[ \t]*-{3,}[ \t]*$/m;
+// A4 at 96 dpi: 794 x 1123. Usable body height = page - band - header - rule - body padding - page-number strip - footer.
+var JC_AV_FIRST = 1123 - 10 - 128 - 2 - 32 - 8 - 28 - 64 - 6;
+var JC_AV_NEXT = 1123 - 10 - 64 - 2 - 32 - 8 - 28 - 64 - 6;
+var JC_FIT_LINES = 4.5;
+var JC_FIT_STEP = 0.5;
+var JC_FIT_MAX_DROP = 2.5;
+var JC_LOGO = window.JC_LOGO_DATA || '';
+
+function jcEsc(s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
+
+function jcKind(f) {
+  var n = (f.name || '').toLowerCase();
+  if (f.type === 'application/pdf' || /\.pdf$/.test(n)) return 'pdf';
+  if (/\.docx$/.test(n) || f.type === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document') return 'docx';
+  if (/\.doc$/.test(n) || f.type === 'application/msword') return 'doc';
+  if (/^image\/(png|jpeg)$/.test(f.type) || /\.(png|jpe?g)$/.test(n)) return 'image';
+  return '';
+}
+
+function jcLoadScript(src) {
+  return new Promise(function (res, rej) {
+    var s = document.createElement('script');
+    s.src = src; s.onload = res; s.onerror = rej;
+    document.head.appendChild(s);
+  });
+}
+
+function jcParseLetter(chunk) {
+  var paras = chunk.split(/\n\s*\n/).map(function (p) {
+    return p.split('\n').map(function (l) { return l.trim(); }).filter(function (l) { return l.length > 0; });
+  }).filter(function (p) { return p.length > 0; });
+  var tokens = [];
+  paras.forEach(function (lines, pi) { lines.forEach(function (t) { tokens.push({ t: t, pi: pi }); }); });
+  var out = { ref: '', date: '', recipient: '', objet: '', salutation: '', body: [], closing: '', signature: '' };
+  if (!tokens.length) return out;
+
+  var sal = -1, obj = -1, dat = -1, i;
+  for (i = 0; i < tokens.length && i < 40; i++) { if (JC_SAL.test(tokens[i].t)) { sal = i; break; } }
+  var headLimit = sal >= 0 ? sal : Math.min(tokens.length, 25);
+  for (i = 0; i < headLimit; i++) { if (JC_OBJET.test(tokens[i].t)) { obj = i; break; } }
+  var dateLimit = obj >= 0 ? obj : headLimit;
+  for (i = 0; i < dateLimit; i++) { if (JC_DATELINE.test(tokens[i].t)) { dat = i; break; } }
+
+  var restFrom = 0;
+  if (sal >= 0 || obj >= 0) {
+    if (dat >= 0) {
+      out.ref = tokens.slice(0, dat).map(function (x) { return x.t; }).join(' · ');
+      out.date = tokens[dat].t.replace(/\.$/, '');
+    }
+    var recFrom = dat >= 0 ? dat + 1 : 0;
+    var recTo = obj >= 0 ? obj : sal;
+    out.recipient = tokens.slice(recFrom, recTo).map(function (x) { return x.t; }).join('\n');
+    if (obj >= 0) {
+      var objLines = [tokens[obj].t.replace(JC_OBJET, '').trim()];
+      var objTo = sal >= 0 ? sal : obj + 1;
+      for (i = obj + 1; i < objTo; i++) objLines.push(tokens[i].t);
+      out.objet = objLines.filter(function (x) { return x; }).join('\n');
+      restFrom = objTo;
+    }
+    if (sal >= 0) { out.salutation = tokens[sal].t; restFrom = sal + 1; }
+  } else if (dat >= 0 && dat < 3) {
+    out.date = tokens[dat].t.replace(/\.$/, '');
+    restFrom = dat + 1;
+  }
+
+  var rest = [];
+  for (i = restFrom; i < tokens.length; i++) {
+    var tk = tokens[i];
+    var last = rest[rest.length - 1];
+    if (last && last.pi === tk.pi) last.lines.push(tk.t);
+    else rest.push({ pi: tk.pi, lines: [tk.t] });
+  }
+
+  var closeIdx = -1, closeLine = -1, r;
+  for (r = rest.length - 1; r >= Math.max(0, rest.length - 4) && closeIdx < 0; r--) {
+    for (var li = 0; li < rest[r].lines.length; li++) {
+      if (JC_CLOSING.test(rest[r].lines[li])) { closeIdx = r; closeLine = li; break; }
+    }
+  }
+  var sig = [];
+  var bodyTo = rest.length;
+  if (closeIdx >= 0) {
+    var cl = rest[closeIdx].lines;
+    var end = closeLine;
+    while (end < cl.length - 1 && !/[.!]$/.test(cl[end])) end++;
+    var before = cl.slice(0, closeLine);
+    out.closing = cl.slice(closeLine, end + 1).join(' ');
+    sig = cl.slice(end + 1);
+    for (r = closeIdx + 1; r < rest.length; r++) sig = sig.concat(rest[r].lines);
+    bodyTo = closeIdx;
+    if (before.length) { rest.splice(closeIdx, 0, { pi: -1, lines: before }); bodyTo++; }
+  } else if (rest.length > 1) {
+    var lastP = rest[rest.length - 1].lines;
+    var looksSig = lastP.length <= 4 && lastP.every(function (l) { return l.length < 70 && !/[.;]$/.test(l); });
+    if (looksSig) { sig = lastP; bodyTo = rest.length - 1; }
+  }
+  out.signature = sig.join('\n');
+  out.body = rest.slice(0, bodyTo).map(function (p) { return p.lines.join('\n'); });
+  return out;
+}
+
+class App extends preact.Component {
+  constructor(props) {
+    super(props);
+    var date = '';
+    try { date = new Date().toLocaleDateString('fr-CA', { day: 'numeric', month: 'long', year: 'numeric' }); } catch (e) { date = ''; }
+    this.state = {
+      text: '', fileName: '', loading: false, status: '', error: '', notice: '', drag: false, busy: false,
+      mode: 'auto', accent: 'orange', date: date, showTitle: false, title: 'Félicitations',
+      bodySize: 14, edits: {}, layoutKey: '', fit: {}, sizes: {}
+    };
+    this.lines = [];
+    this.meas = {};
+    this.layout = {};
+    this.ocr = null;
+    this.lastModels = [];
+  }
+
+  componentDidMount() {
+    var self = this;
+    try { if (document.fonts && document.fonts.ready) document.fonts.ready.then(function () { self.forceUpdate(); }); } catch (e) {}
+    this.relayout();
+  }
+
+  componentDidUpdate() { this.relayout(); }
+
+  // ---------- Pagination + fit to one page ----------
+
+  relayout() {
+    var models = this.lastModels || [];
+    var layout = {};
+    var base = this.state.bodySize;
+    var minSize = Math.max(11, base - JC_FIT_MAX_DROP);
+    var fit = this.state.fit;
+    var newFit = Object.assign({}, fit);
+    var fitChanged = false;
+    for (var li = 0; li < models.length; li++) {
+      var blocks = models[li].blocks;
+      var els = this.meas[li] || [];
+      var hs = [];
+      var ok = true;
+      for (var bi = 0; bi < blocks.length; bi++) {
+        var el = els[bi];
+        if (!el) { ok = false; break; }
+        hs.push(el.offsetHeight);
+      }
+      if (!ok) continue;
+      var pages = [];
+      var cur = [];
+      var used = 0;
+      var cap = JC_AV_FIRST;
+      for (bi = 0; bi < blocks.length; bi++) {
+        var hh = hs[bi];
+        var keepNext = blocks[bi].keepNext && bi + 1 < blocks.length ? hs[bi + 1] : 0;
+        if (cur.length && used + hh + keepNext > cap) { pages.push(cur); cur = []; used = 0; cap = JC_AV_NEXT; }
+        cur.push(bi);
+        used += hh;
+      }
+      if (cur.length || !pages.length) pages.push(cur);
+      layout[li] = pages;
+
+      var m = models[li];
+      var f = fit[li];
+      if (m.manual) {
+        if (f) { delete newFit[li]; fitChanged = true; }
+      } else if (!f || f.sig !== m.sig) {
+        if (pages.length > 1) {
+          var H = hs.reduce(function (a, b) { return a + b; }, 0);
+          var over = H - JC_AV_FIRST;
+          if (over <= JC_FIT_LINES * base * 1.5 && base - JC_FIT_STEP >= minSize) newFit[li] = { sig: m.sig, size: base - JC_FIT_STEP };
+          else newFit[li] = { sig: m.sig, size: base, done: true };
+          fitChanged = true;
+        } else if (f) {
+          delete newFit[li];
+          fitChanged = true;
+        }
+      } else if (!f.done) {
+        if (pages.length > 1) {
+          if (f.size - JC_FIT_STEP >= minSize) newFit[li] = { sig: m.sig, size: f.size - JC_FIT_STEP };
+          else newFit[li] = { sig: m.sig, size: base, done: true };
+        } else {
+          newFit[li] = { sig: m.sig, size: f.size, done: true };
+        }
+        fitChanged = true;
+      }
+    }
+    var key = JSON.stringify(layout);
+    if (key !== this.state.layoutKey || fitChanged) {
+      this.layout = layout;
+      var next = { layoutKey: key };
+      if (fitChanged) next.fit = newFit;
+      this.setState(next);
+    }
+  }
+
+  // ---------- Reading files ----------
+
+  groupParts(parts) {
+    parts.sort(function (a, b) { return (b.y - a.y) || (a.x - b.x); });
+    var lines = [];
+    for (var j = 0; j < parts.length; j++) {
+      var p = parts[j];
+      var last = lines[lines.length - 1];
+      if (last && Math.abs(last.y - p.y) < Math.max(2, p.h * 0.5)) last.items.push(p);
+      else lines.push({ y: p.y, h: p.h, items: [p] });
+    }
+    return lines.map(function (ln) {
+      ln.items.sort(function (a, b) { return a.x - b.x; });
+      var txt = '';
+      var end = null;
+      for (var k = 0; k < ln.items.length; k++) {
+        var q = ln.items[k];
+        if (end !== null && q.x - end > q.h * 0.2 && !/\s$/.test(txt) && !/^\s/.test(q.s)) txt += ' ';
+        txt += q.s;
+        end = q.x + q.w;
+      }
+      return { t: txt.replace(/\s+/g, ' ').trim(), y: ln.y, x1: end };
+    }).filter(function (ln) { return ln.t.length > 0; });
+  }
+
+  annotatePositioned(lines) {
+    var gaps = [];
+    for (var i = 1; i < lines.length; i++) {
+      var g = lines[i - 1].y - lines[i].y;
+      if (g > 0) gaps.push(g);
+    }
+    gaps.sort(function (a, b) { return a - b; });
+    var median = gaps.length ? gaps[Math.floor(gaps.length / 2)] : 14;
+    var maxX1 = 0;
+    lines.forEach(function (l) { if (l.x1 > maxX1) maxX1 = l.x1; });
+    return lines.map(function (l, idx) {
+      var out = { t: l.t, gap: 99, brk: 'para', short: l.x1 < maxX1 * 0.8 };
+      if (idx > 0) {
+        var prev = lines[idx - 1];
+        var gap = (prev.y - l.y) / median;
+        out.gap = gap;
+        if (gap > 1.45 || gap < 0) out.brk = 'para';
+        else if (prev.x1 < maxX1 * 0.8) out.brk = 'line';
+        else if (/[a-zà-ÿ]-$/.test(prev.t) && /^[a-zà-ÿ]/.test(l.t)) out.brk = 'hyph';
+        else out.brk = 'join';
+      }
+      return out;
+    });
+  }
+
+  async readPdf(file) {
+    if (!window.pdfjsLib) throw new Error('pdf');
+    var pdf = await window.pdfjsLib.getDocument({ data: new Uint8Array(await file.arrayBuffer()) }).promise;
+    var pages = [];
+    for (var n = 1; n <= pdf.numPages; n++) {
+      var page = await pdf.getPage(n);
+      var content = await page.getTextContent();
+      var parts = [];
+      content.items.forEach(function (it) {
+        if (!it || typeof it.str !== 'string' || !it.transform || it.str === '') return;
+        var hh = it.height || Math.abs(it.transform[3]) || 10;
+        parts.push({ s: it.str, x: it.transform[4], y: it.transform[5], w: it.width || 0, h: hh });
+      });
+      pages.push(this.annotatePositioned(this.groupParts(parts)));
+    }
+    return pages;
+  }
+
+  async getOcr() {
+    if (this.ocr) return this.ocr;
+    if (!window.Tesseract) throw new Error('ocr');
+    if (!window.JC_TESS_WORKER_SRC) await jcLoadScript('lib/tess-worker-bundle.js');
+    if (!window.JC_FRA_B64) await jcLoadScript('lib/fra-data.js');
+    var bin = atob(window.JC_FRA_B64);
+    var data = new Uint8Array(bin.length);
+    for (var i = 0; i < bin.length; i++) data[i] = bin.charCodeAt(i);
+    var workerUrl = URL.createObjectURL(new Blob([window.JC_TESS_WORKER_SRC], { type: 'application/javascript' }));
+    this.ocr = await window.Tesseract.createWorker([{ code: 'fra', data: data }], 1, {
+      workerPath: workerUrl,
+      workerBlobURL: false,
+      corePath: 'embedded-core.js',
+      cacheMethod: 'none',
+      gzip: true
+    });
+    return this.ocr;
+  }
+
+  async readImage(file) {
+    var worker = await this.getOcr();
+    var res = await worker.recognize(file);
+    var parts = [];
+    (res.data.lines || []).forEach(function (ln) {
+      var t = (ln.text || '').replace(/\s+/g, ' ').trim();
+      if (!t) return;
+      var b = ln.bbox;
+      parts.push({ s: t, x: b.x0, y: -b.y0, w: b.x1 - b.x0, h: b.y1 - b.y0 });
+    });
+    return [this.annotatePositioned(this.groupParts(parts))];
+  }
+
+  async readDocx(file) {
+    if (!window.JSZip) throw new Error('docx');
+    var zip = await window.JSZip.loadAsync(await file.arrayBuffer());
+    var entry = zip.file('word/document.xml');
+    if (!entry) throw new Error('docx');
+    var xml = new DOMParser().parseFromString(await entry.async('string'), 'application/xml');
+    var body = xml.getElementsByTagName('w:body')[0];
+    if (!body) throw new Error('docx');
+    var paras = body.getElementsByTagName('w:p');
+    var pages = [[]];
+    var self = this;
+    var empties = 0;
+    var newPage = function () { if (pages[pages.length - 1].length) { pages.push([]); empties = 0; } };
+    for (var i = 0; i < paras.length; i++) {
+      var p = paras[i];
+      var pPr = p.getElementsByTagName('w:pPr')[0];
+      if (pPr && pPr.getElementsByTagName('w:pageBreakBefore').length) newPage();
+      var txt = '';
+      var all = p.getElementsByTagName('*');
+      for (var k = 0; k < all.length; k++) {
+        var el = all[k];
+        var nm = el.nodeName;
+        if (nm === 'w:t') txt += el.textContent;
+        else if (nm === 'w:tab') txt += ' ';
+        else if (nm === 'w:br') {
+          if (el.getAttribute('w:type') === 'page') {
+            if (txt.trim()) { self.pushDocxLine(pages, txt, empties, false); empties = 0; txt = ''; }
+            newPage();
+          } else txt += '\n';
+        } else if (nm === 'w:lastRenderedPageBreak' && !txt.trim()) newPage();
+      }
+      var parts = txt.split('\n');
+      var any = false;
+      for (var j = 0; j < parts.length; j++) {
+        if (parts[j].trim()) { self.pushDocxLine(pages, parts[j], j === 0 ? empties : 0, j > 0); any = true; }
+      }
+      if (any) empties = 0; else empties++;
+      if (pPr && pPr.getElementsByTagName('w:sectPr').length) newPage();
+    }
+    return pages.filter(function (pg) { return pg.length > 0; });
+  }
+
+  pushDocxLine(pages, raw, empties, softBreak) {
+    var page = pages[pages.length - 1];
+    var t = raw.replace(/[ \t ]+/g, ' ').trim();
+    var prev = page[page.length - 1];
+    var brk = 'para';
+    if (prev && empties === 0 && (softBreak || prev.t.length < 70) && !/[.!?:]$/.test(prev.t)) brk = 'line';
+    page.push({ t: t, gap: page.length ? 1 + empties * 1.5 : 99, brk: brk, short: t.length < 70 });
+  }
+
+  flatten(files) {
+    var lines = [];
+    files.forEach(function (pages) {
+      pages.forEach(function (pg, pi) {
+        pg.forEach(function (l, li) {
+          l.pageFirst = li === 0;
+          l.fileFirst = li === 0 && pi === 0;
+          lines.push(l);
+        });
+      });
+    });
+    return lines;
+  }
+
+  findStarts(lines, mode) {
+    var starts = [0];
+    var i;
+    if (mode === 'single') {
+      for (i = 1; i < lines.length; i++) if (lines[i].fileFirst) starts.push(i);
+      return starts;
+    }
+    if (mode === 'page') {
+      for (i = 1; i < lines.length; i++) if (lines[i].pageFirst) starts.push(i);
+      return starts;
+    }
+    var lastStart = 0;
+    var lastClosing = JC_CLOSING.test(lines[0].t) ? 0 : -1;
+    for (i = 1; i < lines.length; i++) {
+      var L = lines[i];
+      var b = -1;
+      if (L.pageFirst) {
+        var headish = false;
+        for (var k = i; k < Math.min(lines.length, i + 6); k++) {
+          if (k > i && lines[k].pageFirst) break;
+          var t = lines[k].t;
+          if (JC_START.test(t) || JC_DATE.test(t) || JC_OBJET.test(t)) { headish = true; break; }
+        }
+        var tailClosing = lastClosing > lastStart && lastClosing >= i - 8;
+        if (headish || tailClosing) b = i;
+      } else if (JC_START.test(L.t) && lastClosing > -1 && lastClosing >= lastStart && i - lastStart > 3) {
+        b = i;
+        var best = -1;
+        for (var j = lastClosing + 1; j <= i; j++) {
+          if (lines[j].pageFirst) { b = j; break; }
+          if (lines[j].gap > best) { best = lines[j].gap; b = j; }
+        }
+      }
+      if (b > lastStart) { starts.push(b); lastStart = b; }
+      if (JC_CLOSING.test(L.t)) lastClosing = i;
+    }
+    return starts;
+  }
+
+  assemble(lines) {
+    if (!lines.length) return '';
+    var out = lines[0].t;
+    for (var j = 1; j < lines.length; j++) {
+      var cur = lines[j];
+      var prev = lines[j - 1];
+      var brk = cur.brk;
+      if (cur.pageFirst) brk = prev.short ? 'para' : 'join';
+      if (brk === 'para') out += '\n\n' + cur.t;
+      else if (brk === 'line') out += '\n' + cur.t;
+      else if (brk === 'hyph') out = out.slice(0, -1) + cur.t;
+      else out += ' ' + cur.t;
+    }
+    return out;
+  }
+
+  buildText(mode) {
+    var lines = this.lines;
+    if (!lines.length) return '';
+    var starts = this.findStarts(lines, mode);
+    var letters = [];
+    for (var s = 0; s < starts.length; s++) {
+      var seg = lines.slice(starts[s], s + 1 < starts.length ? starts[s + 1] : lines.length);
+      var t = this.assemble(seg).replace(/\n{3,}/g, '\n\n').trim();
+      if (t) letters.push(t);
+    }
+    return letters.join('\n\n---\n\n');
+  }
+
+  async load(fileList) {
+    var files = [];
+    for (var i = 0; fileList && i < fileList.length; i++) files.push(fileList[i]);
+    if (!files.length) return;
+    files.sort(function (a, b) { return (a.name || '').localeCompare(b.name || '', 'fr', { numeric: true }); });
+    var usable = files.filter(function (f) { return ['pdf', 'docx', 'image'].indexOf(jcKind(f)) !== -1; });
+    var oldWord = files.some(function (f) { return jcKind(f) === 'doc'; });
+    if (!usable.length) {
+      this.setState({ drag: false, notice: '', error: oldWord ? 'Les anciens fichiers Word (.doc) ne sont pas lus. Enregistre-le en .docx ou en PDF, puis dépose-le à nouveau.' : 'Formats acceptés : PDF, Word (.docx), PNG ou JPEG.' });
+      return;
+    }
+    this.setState({ loading: true, status: 'Lecture…', error: '', notice: '', drag: false, fileName: usable.map(function (f) { return f.name; }).join(', ') });
+    var read = [];
+    var failed = [];
+    var imgs = usable.filter(function (f) { return jcKind(f) === 'image'; }).length;
+    var imgN = 0;
+    for (var k = 0; k < usable.length; k++) {
+      var f = usable[k];
+      var kind = jcKind(f);
+      try {
+        if (kind === 'pdf') { this.setState({ status: 'Lecture du PDF ' + f.name + '…' }); read.push(await this.readPdf(f)); }
+        else if (kind === 'docx') { this.setState({ status: 'Lecture du document Word ' + f.name + '…' }); read.push(await this.readDocx(f)); }
+        else {
+          imgN++;
+          this.setState({ status: 'Reconnaissance du texte, image ' + imgN + ' sur ' + imgs + '… (quelques secondes par image)' });
+          read.push(await this.readImage(f));
+        }
+      } catch (e) {
+        console.error(e);
+        failed.push(f.name);
+      }
+    }
+    this.lines = this.flatten(read.filter(function (pages) { return pages.length > 0; }));
+    var text = this.buildText(this.state.mode);
+    var err = '';
+    if (failed.length) err = 'Impossible de lire : ' + failed.join(', ') + '. Colle le texte de ces lettres dans « Texte brut ».';
+    if (!text && !err) err = 'Aucun texte détecté. Colle le texte des lettres dans « Texte brut et découpage ».';
+    if (oldWord) err = (err ? err + ' ' : '') + 'Les fichiers .doc ont été ignorés : enregistre-les en .docx.';
+    this.setState({ loading: false, status: '', text: text || this.state.text, edits: {}, sizes: {}, error: err });
+  }
+
+  setLetterSize(li, size) {
+    var sizes = Object.assign({}, this.state.sizes);
+    if (size === null) delete sizes[li];
+    else sizes[li] = Math.max(10, Math.min(20, Math.round(size * 2) / 2));
+    this.setState({ sizes: sizes });
+  }
+
+  setMode(mode) {
+    if (this.lines.length) this.setState({ mode: mode, text: this.buildText(mode), edits: {}, sizes: {} });
+    else this.setState({ mode: mode });
+  }
+
+  setEdit(key, value) {
+    var edits = Object.assign({}, this.state.edits);
+    edits[key] = value;
+    this.setState({ edits: edits, notice: '' });
+  }
+
+  // ---------- The letter model shared by the page, the PDF and the Word export ----------
+
+  models() {
+    var s = this.state;
+    var chunks = s.text.split(JC_SEP).map(function (c) { return c.trim(); }).filter(function (c) { return c.length > 0; });
+    if (!chunks.length) chunks = [''];
+    return chunks.map(function (c, li) {
+      var p = jcParseLetter(c);
+      var E = function (k, v) { var x = s.edits[li + ':' + k]; return x !== undefined ? x : v; };
+      var dateRaw = p.date ? (/^(montréal|montreal|québec|quebec)/i.test(p.date) ? p.date : 'Montréal, le ' + p.date.replace(/^le\s+/i, '')) : (s.date ? 'Montréal, le ' + s.date : '');
+      var m = {
+        empty: !c,
+        ref: p.ref,
+        date: E('date', dateRaw),
+        recipient: E('recipient', p.recipient),
+        objet: E('objet', p.objet),
+        salutation: E('salutation', p.salutation),
+        closing: E('closing', p.closing),
+        signature: E('signature', p.signature),
+        body: (p.body.length ? p.body : ['']).map(function (t, k) { return E('b' + k, t); })
+      };
+      m.sig = [s.bodySize, s.showTitle ? s.title : '', m.recipient, m.objet, m.salutation, m.closing, m.signature].concat(m.body).join('\u0001');
+      var f = s.fit[li];
+      var manual = s.sizes[li];
+      m.manual = manual !== undefined;
+      m.size = m.manual ? manual : (f && f.sig === m.sig ? f.size : s.bodySize);
+      m.shrunk = !m.manual && m.size < s.bodySize;
+      var gap = Math.round(m.size * 0.9);
+      m.sigGap = Math.round(m.size * 3.6);
+      var blocks = [];
+      if (s.showTitle) blocks.push({ type: 'title', val: s.title, pad: 28, keepNext: true });
+      blocks.push({ type: 'rec', field: 'recipient', val: m.recipient, ph: '[Destinataire : nom, titre, adresse]', pad: 28, keepNext: true });
+      blocks.push({ type: 'obj', field: 'objet', val: m.objet, ph: '[Objet de la lettre]', pad: 22, keepNext: true });
+      blocks.push({ type: 'sal', field: 'salutation', val: m.salutation, ph: '[Formule d’appel, ex. Madame la Ministre,]', pad: 14, keepNext: true });
+      m.body.forEach(function (t, k) { blocks.push({ type: 'body', field: 'b' + k, val: t, ph: '[Paragraphe]', pad: gap }); });
+      blocks.push({ type: 'end', field: 'closing', val: m.closing, ph: '[Formule de politesse]', field2: 'signature', val2: m.signature, ph2: '[Nom du signataire\nTitre]', pad: 0 });
+      m.blocks = blocks;
+      var missing = [];
+      if (!m.empty) {
+        if (!m.recipient.trim()) missing.push('destinataire');
+        if (!m.objet.trim()) missing.push('objet');
+        if (!m.salutation.trim()) missing.push('formule d’appel');
+        if (!m.closing.trim()) missing.push('formule de politesse');
+        if (!m.signature.trim()) missing.push('signataire');
+        if (!m.date.trim()) missing.push('date');
+      }
+      m.missing = missing;
+      m.firstRec = (m.recipient.split('\n')[0] || '').trim();
+      return m;
+    });
+  }
+
+  // ---------- Exports (real downloads) ----------
+
+  saveFile(name, blob) {
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement('a');
+    a.href = url; a.download = name;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(function () { URL.revokeObjectURL(url); }, 8000);
+  }
+
+  fileName(letters, ext) {
+    return letters.length === 1
+      ? 'Lettre JCCM - ' + ((letters[0].firstRec || letters[0].ref || 'lettre').replace(/[\\/:*?"<>|]/g, '').slice(0, 60)) + '.' + ext
+      : 'Lettres JCCM (' + letters.length + ').' + ext;
+  }
+
+  async exportPdf(only) {
+    if (this.state.busy) return;
+    try {
+      var all = this.models();
+      var idx = (only >= 0 ? [only] : all.map(function (_, i) { return i; })).filter(function (i) { return !all[i].empty; });
+      if (!idx.length) { this.setState({ error: 'Aucune lettre à exporter.' }); return; }
+      try { if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); } catch (e) {}
+      this.setState({ busy: true, error: '', notice: 'Préparation du PDF…' });
+      try { if (document.fonts && document.fonts.ready) await document.fonts.ready; } catch (e) {}
+      var els = [];
+      idx.forEach(function (i) {
+        Array.prototype.forEach.call(document.querySelectorAll('.jc-page[data-letter="' + i + '"]'), function (el) { els.push(el); });
+      });
+      if (!els.length) throw new Error('aucune page');
+      var pdf = new window.jspdf.jsPDF({ unit: 'mm', format: 'a4', orientation: 'portrait', compress: true });
+      for (var p = 0; p < els.length; p++) {
+        this.setState({ notice: 'Préparation du PDF… page ' + (p + 1) + ' sur ' + els.length });
+        var canvas = await window.html2canvas(els[p], {
+          scale: 2.5, backgroundColor: '#ffffff', logging: false,
+          onclone: function (doc) { var r = doc.querySelector('.jc-root'); if (r) r.classList.add('jc-exporting'); }
+        });
+        if (p > 0) pdf.addPage('a4', 'portrait');
+        pdf.addImage(canvas.toDataURL('image/jpeg', 0.92), 'JPEG', 0, 0, 210, 297, undefined, 'FAST');
+      }
+      var name = this.fileName(idx.map(function (i) { return all[i]; }), 'pdf');
+      this.saveFile(name, pdf.output('blob'));
+      this.setState({ busy: false, error: '', notice: 'PDF téléchargé : ' + name });
+    } catch (e) {
+      console.error(e);
+      this.setState({ busy: false, notice: '', error: 'L’export PDF n’a pas abouti (' + (e && e.message || e) + ').' });
+    }
+  }
+
+  async exportDocx(only) {
+    var self = this;
+    if (this.state.busy) return;
+    try {
+      var all = this.models();
+      var idx = only >= 0 ? [only] : all.map(function (_, i) { return i; });
+      var letters = idx.map(function (i) { return { m: all[i], pages: (self.layout[i] || [[]]).length }; }).filter(function (x) { return !x.m.empty; });
+      if (!letters.length) { this.setState({ error: 'Aucune lettre à exporter.' }); return; }
+      this.setState({ busy: true, error: '', notice: 'Préparation du fichier Word…' });
+      var blob = await this.buildDocx(letters);
+      var name = this.fileName(letters.map(function (x) { return x.m; }), 'docx');
+      this.saveFile(name, blob);
+      this.setState({ busy: false, error: '', notice: 'Word téléchargé : ' + name + '. Dépose-le sur Google Drive pour l’ouvrir dans Google Docs.' });
+    } catch (e) {
+      console.error(e);
+      this.setState({ busy: false, notice: '', error: 'L’export Word n’a pas abouti (' + (e && e.message || e) + ').' });
+    }
+  }
+
+  logoBytes() {
+    var b64 = JC_LOGO.split(',')[1] || '';
+    var bin = atob(b64);
+    var out = new Uint8Array(bin.length);
+    for (var i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out;
+  }
+
+  async buildDocx(letters) {
+    var s = this.state;
+    var accent = ({ orange: 'FF4F1F', vert: '009438', violet: '9961FF', ocre: 'BF8C00' })[s.accent] || 'FF4F1F';
+    var NS = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"';
+    var HDR = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>';
+    var half = Math.round(s.bodySize * 1.5);
+    var curHalf = half;
+    var twip = function (px) { return Math.round(px * 15); };
+    var TAB = 11906 - 2 * 1080;
+    var run = function (t, o) {
+      o = o || {};
+      var sz = o.sz || curHalf;
+      var pr = (o.b ? '<w:b/>' : '') + (o.caps ? '<w:caps/>' : '') + '<w:sz w:val="' + sz + '"/><w:szCs w:val="' + sz + '"/>' + (o.hl ? '<w:highlight w:val="yellow"/>' : '') + (o.color ? '<w:color w:val="' + o.color + '"/>' : '');
+      return '<w:r><w:rPr>' + pr + '</w:rPr><w:t xml:space="preserve">' + jcEsc(t) + '</w:t></w:r>';
+    };
+    var lines = function (t, o) { return String(t).split('\n').map(function (l, i) { return (i ? '<w:r><w:br/></w:r>' : '') + run(l, o); }).join(''); };
+    var para = function (inner, o) {
+      o = o || {};
+      var pr = (o.keep ? '<w:keepNext/>' : '') + '<w:spacing w:before="' + (o.before || 0) + '" w:after="' + (o.after || 0) + '"/>' + (o.jc ? '<w:jc w:val="' + o.jc + '"/>' : '') + (o.extra || '');
+      return '<w:p><w:pPr>' + pr + '</w:pPr>' + inner + '</w:p>';
+    };
+    var field = function (val, ph, o) { return val && val.trim() ? lines(val, o) : run(ph, Object.assign({}, o, { hl: true })); };
+
+    var EMU_H = 640080;
+    var EMU_W = Math.round(EMU_H * 2500 / 1276);
+    var img = function (scale, id) {
+      var w = Math.round(EMU_W * scale), hh = Math.round(EMU_H * scale);
+      return '<w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="' + w + '" cy="' + hh + '"/><wp:docPr id="' + id + '" name="Logo JCCM"/><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic><pic:nvPicPr><pic:cNvPr id="' + id + '" name="logo.png"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="rIdLogo"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="' + w + '" cy="' + hh + '"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>';
+    };
+    var rule = '<w:pBdr><w:bottom w:val="single" w:sz="12" w:space="6" w:color="000000"/></w:pBdr><w:tabs><w:tab w:val="right" w:pos="' + TAB + '"/></w:tabs>';
+
+    var zip = new window.JSZip();
+    var ct = '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="png" ContentType="image/png"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/>';
+    var rels = '<Relationship Id="rIdStyles" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>';
+    var imgRel = HDR + '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rIdLogo" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/logo.png"/></Relationships>';
+    var body = '';
+    var drawId = 1;
+
+    letters.forEach(function (L, n) {
+      var m = L.m;
+      curHalf = half;
+      var hf = 'header' + (n * 2 + 1) + '.xml', hd = 'header' + (n * 2 + 2) + '.xml', ft = 'footer' + (n + 1) + '.xml';
+      var headFirst = HDR + '<w:hdr ' + NS + '>' + para(img(1, drawId++) + '<w:r><w:tab/></w:r>' + field(m.date.toUpperCase(), '[LIEU ET DATE]', { b: true, sz: 18 }), { after: 0, extra: rule }) + '</w:hdr>';
+      var headNext = HDR + '<w:hdr ' + NS + '>' + para(img(0.55, drawId++) + '<w:r><w:tab/></w:r>' + run((m.firstRec ? 'Suite · ' + m.firstRec : 'Suite').toUpperCase(), { b: true, sz: 16, color: '4D4D4D' }), { after: 0, extra: rule }) + '</w:hdr>';
+      var shd = '<w:shd w:val="clear" w:color="auto" w:fill="' + accent + '"/><w:tabs><w:tab w:val="right" w:pos="' + TAB + '"/></w:tabs><w:ind w:left="-120" w:right="-120"/>';
+      var pageNum = L.pages > 1 ? '<w:fldSimple w:instr="PAGE"><w:r><w:rPr><w:b/><w:sz w:val="16"/></w:rPr><w:t>1</w:t></w:r></w:fldSimple>' + run(' / ' + L.pages, { b: true, sz: 16 }) : run(' ', { sz: 16 });
+      var foot = HDR + '<w:ftr ' + NS + '>' +
+        para(pageNum, { after: 120, jc: 'right' }) +
+        para(run('JEUNE CHAMBRE DE COMMERCE DE MONTRÉAL', { b: true, sz: 16 }) + '<w:r><w:tab/></w:r>' + run('Le changement passe par vous.', { b: true, sz: 18 }), { before: 0, after: 0, extra: shd }) +
+        para(run('460, rue Sainte-Catherine Ouest, Montréal (Québec) · jccm.org', { sz: 16 }), { after: 0, extra: shd }) +
+        '</w:ftr>';
+      zip.file('word/' + hf, headFirst);
+      zip.file('word/' + hd, headNext);
+      zip.file('word/' + ft, foot);
+      zip.file('word/_rels/' + hf + '.rels', imgRel);
+      zip.file('word/_rels/' + hd + '.rels', imgRel);
+      ct += '<Override PartName="/word/' + hf + '" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml"/><Override PartName="/word/' + hd + '" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml"/><Override PartName="/word/' + ft + '" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml"/>';
+      rels += '<Relationship Id="rIdHf' + n + '" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/header" Target="' + hf + '"/><Relationship Id="rIdHd' + n + '" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/header" Target="' + hd + '"/><Relationship Id="rIdF' + n + '" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer" Target="' + ft + '"/>';
+
+      curHalf = Math.round((m.size || s.bodySize) * 1.5);
+      var x = '';
+      if (s.showTitle) x += para(run(s.title, { b: true, caps: true, sz: 56 }), { after: 420, keep: true });
+      x += para(field(m.recipient, '[Destinataire : nom, titre, adresse]'), { after: twip(28), keep: true });
+      x += para(run('Objet : ', { b: true }) + field(m.objet, '[Objet de la lettre]', { b: true }), { after: twip(22), keep: true });
+      x += para(field(m.salutation, '[Formule d’appel]'), { after: twip(14), keep: true });
+      m.body.forEach(function (t) { if (t.trim()) x += para(lines(t), { after: twip(Math.round(m.size * 0.9)), jc: 'both' }); });
+      x += para(field(m.closing, '[Formule de politesse]'), { after: twip(m.sigGap), jc: 'both', keep: true });
+      var sig = m.signature && m.signature.trim() ? m.signature.split('\n') : null;
+      x += para(sig ? sig.map(function (l, i) { return (i ? '<w:r><w:br/></w:r>' : '') + run(l, { b: i === 0 }); }).join('') : run('[Nom du signataire, titre]', { hl: true }), { after: 0 });
+
+      var sect = '<w:sectPr><w:headerReference w:type="default" r:id="rIdHd' + n + '"/><w:headerReference w:type="first" r:id="rIdHf' + n + '"/><w:footerReference w:type="default" r:id="rIdF' + n + '"/><w:footerReference w:type="first" r:id="rIdF' + n + '"/><w:type w:val="nextPage"/><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="2300" w:right="1080" w:bottom="1700" w:left="1080" w:header="620" w:footer="360" w:gutter="0"/><w:pgNumType w:start="1"/><w:titlePg/></w:sectPr>';
+      if (n < letters.length - 1) x += '<w:p><w:pPr>' + sect + '</w:pPr></w:p>';
+      else x += sect;
+      body += x;
+    });
+
+    zip.file('[Content_Types].xml', HDR + '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">' + ct + '</Types>');
+    zip.file('_rels/.rels', HDR + '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>');
+    zip.file('word/_rels/document.xml.rels', HDR + '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' + rels + '</Relationships>');
+    zip.file('word/styles.xml', HDR + '<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="PP Mori" w:hAnsi="PP Mori" w:cs="Arial" w:eastAsia="Arial"/><w:sz w:val="' + half + '"/><w:szCs w:val="' + half + '"/><w:lang w:val="fr-CA"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after="0" w:line="300" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults><w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style></w:styles>');
+    zip.file('word/document.xml', HDR + '<w:document ' + NS + '><w:body>' + body + '</w:body></w:document>');
+    zip.file('word/media/logo.png', this.logoBytes());
+    return await zip.generateAsync({ type: 'blob', mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' });
+  }
+
+  // ---------- Render ----------
+
+  render() {
+    var self = this;
+    var s = this.state;
+    var pill = function (sel) {
+      return 'display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 14px; border-radius: 999px; font: inherit; font-size: 14px; font-weight: 600; cursor: pointer; color: #000; background: ' + (sel ? '#f4f4f2' : '#fff') + '; border: 2px solid ' + (sel ? '#000' : '#cccccc') + ';';
+    };
+    var palette = [
+      { id: 'orange', label: 'Orange', hex: '#ff4f1f' },
+      { id: 'vert', label: 'Vert', hex: '#009438' },
+      { id: 'violet', label: 'Violet (Arista)', hex: '#9961ff' },
+      { id: 'ocre', label: 'Ocre', hex: '#bf8c00' }
+    ];
+    var current = palette.filter(function (p) { return p.id === s.accent; })[0] || palette[0];
+    var accent = current.hex;
+    var modeDefs = [
+      { id: 'auto', label: 'Automatique', help: 'Repère le début de chaque lettre (date, « Objet : », « Madame, Monsieur »…), la formule de fin et les sauts de page.' },
+      { id: 'page', label: 'Une par page', help: 'Chaque page (ou chaque image) devient une lettre. Pour Word, ce sont les sauts de page insérés dans le document.' },
+      { id: 'single', label: 'Une par fichier', help: 'Chaque fichier déposé forme une seule lettre.' }
+    ];
+    var modeHelp = (modeDefs.filter(function (m) { return m.id === s.mode; })[0] || modeDefs[0]).help;
+
+    var fill = function (val) {
+      return function (el) {
+        if (!el) return;
+        if (document.activeElement === el) return;
+        if (el.innerText !== val) el.innerText = val;
+      };
+    };
+    var blurTo = function (key) {
+      return function (e) {
+        var v = (e.currentTarget.innerText || '').replace(/ /g, ' ').replace(/\n{3,}/g, '\n\n').replace(/^\s+|\s+$/g, '');
+        if (key === 'title') { if (v !== self.state.title) self.setState({ title: v }); return; }
+        var cur = self.state.edits[key];
+        self.setEdit(key, v);
+        if (cur === v) self.forceUpdate();
+      };
+    };
+
+    var models = this.models();
+    this.lastModels = models;
+    var total = models.length;
+    var count = s.text.trim() ? total : 0;
+    var alerts = [];
+    var letters = models.map(function (m, li) {
+      if (!self.meas[li]) self.meas[li] = [];
+      self.meas[li].length = m.blocks.length;
+      var blocks = m.blocks.map(function (b, bi) {
+        return {
+          type: b.type, val: b.val, shown: b.val || b.ph, shown2: b.val2 || b.ph2, ph: b.ph, ph2: b.ph2,
+          wrapStyle: 'padding-bottom: ' + b.pad + 'px;',
+          endStyle: 'display: flex; flex-direction: column; gap: ' + m.sigGap + 'px;',
+          ref: fill(b.val || ''), ref2: fill(b.val2 || ''),
+          onBlur: blurTo(b.type === 'title' ? 'title' : li + ':' + b.field),
+          onBlur2: blurTo(li + ':' + (b.field2 || 'x')),
+          mref: function (el) { self.meas[li][bi] = el; }
+        };
+      });
+      var layout = self.layout[li];
+      if (!layout || layout.some(function (pg) { return pg.some(function (bi) { return bi >= blocks.length; }); })) layout = [blocks.map(function (_, bi) { return bi; })];
+      var n = layout.length;
+      var label = total > 1 ? 'Lettre ' + (li + 1) + ' sur ' + total : 'Lettre';
+      if (m.missing.length) alerts.push({ label: label + (m.firstRec ? ' (' + m.firstRec + ')' : ''), missing: m.missing.join(', ') });
+      return {
+        m: m, li: li, label: label, blocks: blocks, n: n,
+        pages: layout.map(function (idxs, pi) { return { first: pi === 0, num: (pi + 1) + ' / ' + n, blocks: idxs.map(function (bi) { return blocks[bi]; }) }; }),
+        pageLabel: (n > 1 ? n + ' pages' : '1 page') + (m.shrunk ? ' · ajusté automatiquement' : ''),
+        refLabel: m.ref ? 'Réf. : ' + m.ref : (m.firstRec || ''),
+        contLabel: m.firstRec ? 'Suite · ' + m.firstRec : 'Suite',
+        sizeLabel: 'Texte ' + String(m.size).replace('.', ',') + ' px'
+      };
+    });
+
+    var btnDark = 'display: inline-flex; align-items: center; gap: 10px; min-height: 48px; padding: 0 22px; border-radius: 999px; border: 0; background: #000; color: #fff; font: inherit; font-size: 16px; font-weight: 600; cursor: pointer;';
+    var btnLight = 'display: inline-flex; align-items: center; gap: 10px; min-height: 48px; padding: 0 22px; border-radius: 999px; border: 2px solid #000; background: #fff; color: #000; font: inherit; font-size: 16px; font-weight: 600; cursor: pointer;';
+    var smallBtn = 'min-height: 44px; padding: 0 16px; border-radius: 999px; border: 2px solid #000; background: #fff; font: inherit; font-size: 14px; font-weight: 600; cursor: pointer;';
+    var roundBtn = function (sz) { return 'width: ' + sz + 'px; height: ' + sz + 'px; border-radius: 999px; border: 2px solid #000; background: #fff; font: inherit; font-size: 16px; font-weight: 700; cursor: pointer;'; };
+    var input = 'font: inherit; font-weight: 400; font-size: 16px; padding: 10px 12px; border: 1px solid #cccccc; border-radius: 10px; min-height: 44px; box-sizing: border-box;';
+    var dropStyle = 'position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; text-align: center; min-height: 160px; padding: 24px; border-radius: 24px; cursor: pointer; box-sizing: border-box; border: 2px dashed ' + (s.drag ? '#000' : '#808080') + '; background: ' + (s.drag ? '#ffd6ba' : '#fff') + ';';
+
+    var dlIcon = html`<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"></path><path d="M7 10l5 5 5-5"></path><path d="M5 21h14"></path></svg>`;
+
+    var renderBlock = function (b) {
+      var edit = function (label, ph, ref, onBlur, style, extraClass) {
+        return html`<div class=${'jc-edit' + (extraClass ? ' ' + extraClass : '')} contentEditable="true" spellcheck="true" role="textbox" aria-label=${label} data-ph=${ph} ref=${ref} onBlur=${onBlur} style=${style || ''}></div>`;
+      };
+      var inner;
+      if (b.type === 'title') inner = html`<div style="display: flex; flex-direction: column; gap: 14px;"><div style=${'width: 56px; height: 8px; border-radius: 999px; background: ' + accent + ';'}></div><h2 style="margin: 0; font-size: 48px; line-height: 0.9; font-weight: 700; letter-spacing: -0.02em; text-transform: uppercase;">${b.val}</h2></div>`;
+      else if (b.type === 'rec') inner = edit('Destinataire', b.ph, b.ref, b.onBlur, 'white-space: pre-line; line-height: 1.4;');
+      else if (b.type === 'obj') inner = html`<div style="display: flex; gap: 6px; font-weight: 700; align-items: baseline;"><span style="flex: none;">Objet :</span>${edit('Objet', b.ph, b.ref, b.onBlur, 'flex: 1 1 auto; white-space: pre-line;')}</div>`;
+      else if (b.type === 'sal') inner = edit('Formule d’appel', b.ph, b.ref, b.onBlur, '');
+      else if (b.type === 'body') inner = edit('Paragraphe', b.ph, b.ref, b.onBlur, 'white-space: pre-line; text-align: justify; text-wrap: pretty;');
+      else inner = html`<div style=${b.endStyle}>${edit('Formule de politesse', b.ph, b.ref, b.onBlur, 'white-space: pre-line; text-align: justify;')}${edit('Signataire', b.ph2, b.ref2, b.onBlur2, 'white-space: pre-line; line-height: 1.4;', 'jc-sig')}</div>`;
+      return html`<div style=${b.wrapStyle}>${inner}</div>`;
+    };
+
+    var renderMeasureBlock = function (b) {
+      var inner;
+      if (b.type === 'title') inner = html`<div style="display: flex; flex-direction: column; gap: 14px;"><div style="width: 56px; height: 8px;"></div><h2 style="margin: 0; font-size: 48px; line-height: 0.9; font-weight: 700; letter-spacing: -0.02em; text-transform: uppercase;">${b.val}</h2></div>`;
+      else if (b.type === 'rec') inner = html`<div style="white-space: pre-line; line-height: 1.4; min-height: 1em;">${b.shown}</div>`;
+      else if (b.type === 'obj') inner = html`<div style="display: flex; gap: 6px; font-weight: 700;"><span style="flex: none;">Objet :</span><div style="flex: 1 1 auto; white-space: pre-line;">${b.shown}</div></div>`;
+      else if (b.type === 'sal') inner = html`<div style="min-height: 1em;">${b.shown}</div>`;
+      else if (b.type === 'body') inner = html`<div style="white-space: pre-line; text-align: justify; text-wrap: pretty; min-height: 1em;">${b.shown}</div>`;
+      else inner = html`<div style=${b.endStyle}><div style="white-space: pre-line; text-align: justify; min-height: 1em;">${b.shown}</div><div class="jc-sig" style="white-space: pre-line; line-height: 1.4; min-height: 1em;">${b.shown2}</div></div>`;
+      return html`<div ref=${b.mref} style=${b.wrapStyle}>${inner}</div>`;
+    };
+
+    var renderPage = function (l, pg) {
+      return html`<div class="jc-page" data-letter=${l.li} style="width: 794px; height: 1123px; flex: none; box-sizing: border-box; background: #fff; display: flex; flex-direction: column; overflow: hidden; box-shadow: 0 8px 32px rgba(0,0,0,0.10); color: #000;">
+        <div style=${'height: 10px; flex: none; background: ' + accent + ';'}></div>
+        ${pg.first ? html`<div style="height: 128px; flex: none; box-sizing: border-box; display: flex; justify-content: space-between; align-items: flex-end; gap: 24px; padding: 36px 72px 14px;">
+            <img src=${JC_LOGO} alt="Jeune Chambre de commerce de Montréal" style="height: 80px; width: auto; display: block; margin: -13px 0 -10px -17px;" />
+            <div class="jc-edit" contentEditable="true" spellcheck="true" role="textbox" aria-label="Lieu et date" data-ph="[Lieu et date]" ref=${fill(l.m.date)} onBlur=${blurTo(l.li + ':date')} style="text-align: right; font-size: 12px; line-height: 1.4; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; max-width: 300px;"></div>
+          </div>` : html`<div style="height: 64px; flex: none; box-sizing: border-box; display: flex; justify-content: space-between; align-items: flex-end; gap: 24px; padding: 14px 72px 10px;">
+            <img src=${JC_LOGO} alt="Jeune Chambre de commerce de Montréal" style="height: 44px; width: auto; display: block; margin: -7px 0 -5px -9px;" />
+            <div style="text-align: right; font-size: 11px; line-height: 1.4; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: #4d4d4d; max-width: 360px;">${l.contLabel}</div>
+          </div>`}
+        <div style="margin: 0 72px; height: 2px; flex: none; background: #000;"></div>
+        <div style=${'flex: 1 1 auto; min-height: 0; overflow: hidden; padding: 32px 72px 8px; font-size: ' + l.m.size + 'px; line-height: 1.5;'}>
+          ${pg.blocks.map(renderBlock)}
+        </div>
+        <div style="height: 28px; flex: none; box-sizing: border-box; padding: 0 72px; display: flex; justify-content: flex-end; align-items: center;">
+          ${l.n > 1 ? html`<div style="font-size: 11px; font-weight: 700; letter-spacing: 0.04em;">${pg.num}</div>` : null}
+        </div>
+        <div style=${'height: 64px; flex: none; box-sizing: border-box; background: ' + accent + '; padding: 0 72px; display: flex; justify-content: space-between; align-items: center; gap: 24px; color: #000;'}>
+          <div style="display: flex; flex-direction: column; gap: 2px; font-size: 11px; line-height: 1.3; white-space: nowrap;">
+            <strong style="font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase;">Jeune Chambre de commerce de Montréal</strong>
+            <span>460, rue Sainte-Catherine Ouest, Montréal (Québec) · jccm.org</span>
+          </div>
+          <div style="font-size: 12px; font-weight: 600; white-space: nowrap; text-align: right;">Le changement passe par vous.</div>
+        </div>
+      </div>`;
+    };
+
+    return html`<div class="jc-root" style="min-height: 100vh; box-sizing: border-box; background: #f4f4f2; padding: 32px 24px 64px;">
+      <div class="jc-wrap" style="max-width: 1400px; margin: 0 auto; display: flex; flex-wrap: wrap; gap: 32px; align-items: flex-start;">
+
+        <div class="jc-panel" style="flex: 1 1 360px; max-width: 440px; min-width: 0; display: flex; flex-direction: column; gap: 24px; position: sticky; top: 24px;">
+          <div style="display: flex; flex-direction: column; gap: 8px;">
+            <div style="font-size: 12px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: #4d4d4d;">Outil interne JCCM</div>
+            <h1 style="margin: 0; font-size: 30px; line-height: 1.06; font-weight: 600; letter-spacing: -0.01em;">Mise en page des lettres de félicitations</h1>
+            <p style="margin: 0; font-size: 16px; line-height: 1.5; color: #4d4d4d;">Dépose un ou plusieurs fichiers (PDF, Word .docx, PNG, JPEG). Chaque lettre est mise en page au format A4 JCCM. Modifie directement sur la lettre, puis télécharge en PDF ou en Word.</p>
+          </div>
+
+          <label onDragOver=${function (e) { e.preventDefault(); if (!self.state.drag) self.setState({ drag: true }); }} onDragLeave=${function () { self.setState({ drag: false }); }} onDrop=${function (e) { e.preventDefault(); self.load(e.dataTransfer && e.dataTransfer.files); }} style=${dropStyle}>
+            <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3v4a1 1 0 0 0 1 1h4"></path><path d="M17 21H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h7l5 5v11a2 2 0 0 1-2 2z"></path><path d="M12 11v6"></path><path d="M9 14l3-3 3 3"></path></svg>
+            <span style="font-size: 18px; font-weight: 600;">Dépose la ou les lettres ici</span>
+            <span style="font-size: 14px; color: #4d4d4d;">PDF, Word (.docx), PNG ou JPEG · ou clique pour choisir</span>
+            <input type="file" multiple accept=".pdf,.docx,.png,.jpg,.jpeg" onChange=${function (e) { var f = e.target.files; var list = []; for (var i = 0; f && i < f.length; i++) list.push(f[i]); self.load(list); e.target.value = ''; }} style="position: absolute; width: 1px; height: 1px; opacity: 0; overflow: hidden;" />
+          </label>
+
+          ${s.loading ? html`<div role="status" style="font-size: 14px; font-weight: 600;">${s.status || 'Lecture…'}</div>` : null}
+          ${s.error ? html`<div role="alert" style="font-size: 14px; line-height: 1.4; padding: 12px 16px; border-radius: 12px; background: #ffd6ba;">${s.error}</div>` : null}
+          ${s.notice ? html`<div role="status" style="font-size: 14px; line-height: 1.4; padding: 12px 16px; border-radius: 12px; background: #d1ffd0;">${s.notice}</div>` : null}
+          ${s.fileName && !s.loading && count > 0 ? html`<div style="display: flex; flex-direction: column; gap: 4px; font-size: 14px; color: #4d4d4d;">
+            <span>Lu : <strong style="color: #000;">${s.fileName}</strong></span>
+            <span style="font-size: 16px; color: #000; font-weight: 600;">${count === 1 ? '1 lettre détectée' : count + ' lettres détectées'}</span>
+          </div>` : null}
+
+          ${alerts.length && count > 0 ? html`<div style="display: flex; flex-direction: column; gap: 10px; padding: 20px 24px; background: #f5f0c7; border-radius: 16px;">
+            <div style="font-size: 12px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase;">À compléter</div>
+            ${alerts.map(function (al) { return html`<div style="font-size: 14px; line-height: 1.4;"><strong>${al.label}</strong> : ${al.missing}</div>`; })}
+            <div style="font-size: 13px; line-height: 1.4; color: #4d4d4d;">Clique sur les zones jaunes dans la lettre pour écrire directement. Elles n'apparaissent pas à l'export.</div>
+          </div>` : null}
+
+          <div style="display: flex; flex-direction: column; gap: 12px;">
+            <div style="display: flex; gap: 12px; flex-wrap: wrap;">
+              <button type="button" class="jc-btn" disabled=${s.busy} onClick=${function () { self.exportPdf(-1); }} style=${btnDark}>${dlIcon}${count > 1 ? 'PDF (' + count + ' lettres)' : 'Télécharger le PDF'}</button>
+              <button type="button" class="jc-btn" disabled=${s.busy} onClick=${function () { self.exportDocx(-1); }} style=${btnLight}>${dlIcon}Word / Google Docs</button>
+            </div>
+            <p style="margin: 0; font-size: 13px; line-height: 1.45; color: #4d4d4d;">Les fichiers arrivent dans tes Téléchargements. PDF : A4, une page par feuille. Word : .docx modifiable, qui s'ouvre aussi dans Google Docs une fois déposé sur Drive. Chaque lettre a ses propres boutons au-dessus de sa première page.</p>
+          </div>
+
+          <div style="display: flex; flex-direction: column; gap: 16px; padding: 24px; background: #fff; border: 1px solid #cccccc; border-radius: 16px;">
+            <div style="font-size: 12px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase;">Réglages</div>
+            <div style="display: flex; flex-direction: column; gap: 8px;">
+              <span style="font-size: 14px; font-weight: 600;">Découpage du document</span>
+              <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+                ${modeDefs.map(function (m) { return html`<button type="button" class="jc-btn" aria-pressed=${m.id === s.mode ? 'true' : 'false'} onClick=${function () { self.setMode(m.id); }} style=${pill(m.id === s.mode)}>${m.label}</button>`; })}
+              </div>
+              <span style="font-size: 13px; line-height: 1.4; color: #4d4d4d;">${modeHelp}</span>
+            </div>
+            <div style="display: flex; flex-direction: column; gap: 8px;">
+              <span style="font-size: 14px; font-weight: 600;">Couleur</span>
+              <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+                ${palette.map(function (p) { return html`<button type="button" class="jc-btn" aria-pressed=${p.id === s.accent ? 'true' : 'false'} onClick=${function () { self.setState({ accent: p.id }); }} style=${pill(p.id === s.accent)}><span style=${'width: 16px; height: 16px; border-radius: 999px; background: ' + p.hex + ';'}></span>${p.label}</button>`; })}
+              </div>
+            </div>
+            <label style="display: flex; flex-direction: column; gap: 6px; font-size: 14px; font-weight: 600;">
+              Date par défaut (si la lettre n'en a pas)
+              <input type="text" value=${s.date} onInput=${function (e) { self.setState({ date: e.target.value }); }} style=${input} />
+            </label>
+            <label style="display: flex; align-items: center; gap: 10px; font-size: 14px; font-weight: 600; min-height: 44px;">
+              <input type="checkbox" checked=${s.showTitle} onChange=${function (e) { self.setState({ showTitle: !!e.target.checked }); }} style="width: 20px; height: 20px; accent-color: #000;" />
+              Afficher un grand titre en tête de lettre
+            </label>
+            ${s.showTitle ? html`<input type="text" aria-label="Grand titre" value=${s.title} onInput=${function (e) { self.setState({ title: e.target.value }); }} style=${input} />` : null}
+            <div style="display: flex; align-items: center; justify-content: space-between; gap: 12px;">
+              <span style="font-size: 14px; font-weight: 600;">${(count > 1 ? 'Taille de base (toutes les lettres) : ' : 'Taille du texte : ') + s.bodySize + ' px'}</span>
+              <div style="display: flex; gap: 8px;">
+                <button type="button" class="jc-btn" aria-label="Réduire le texte" onClick=${function () { self.setState({ bodySize: Math.max(11, self.state.bodySize - 1) }); }} style=${roundBtn(44)}>−</button>
+                <button type="button" class="jc-btn" aria-label="Agrandir le texte" onClick=${function () { self.setState({ bodySize: Math.min(18, self.state.bodySize + 1) }); }} style=${roundBtn(44)}>+</button>
+              </div>
+            </div>
+          </div>
+
+          <details style="background: #fff; border: 1px solid #cccccc; border-radius: 16px; padding: 16px 24px;">
+            <summary style="font-size: 14px; font-weight: 600; min-height: 28px;">Texte brut et découpage</summary>
+            <div style="display: flex; flex-direction: column; gap: 8px; padding-top: 12px;">
+              <span style="font-size: 13px; line-height: 1.45; color: #4d4d4d;">Une ligne vide sépare deux paragraphes. Une ligne contenant seulement <strong style="color: #000;">---</strong> sépare deux lettres. Les retouches faites directement dans la lettre priment sur ce texte.</span>
+              <textarea aria-label="Texte brut des lettres" value=${s.text} onInput=${function (e) { self.setState({ text: e.target.value }); }} rows="16" placeholder="Le texte extrait apparaîtra ici. Tu peux aussi le coller directement." style="font: inherit; font-size: 14px; line-height: 1.5; padding: 12px 14px; border: 1px solid #cccccc; border-radius: 12px; resize: vertical; box-sizing: border-box;"></textarea>
+            </div>
+          </details>
+        </div>
+
+        <div class="jc-preview" style="flex: 999 1 640px; min-width: 0; overflow-x: auto; display: flex; flex-direction: column; align-items: center; gap: 48px; padding-bottom: 8px;">
+          ${letters.map(function (l) { return html`<div class="jc-letter" key=${l.li} style="display: flex; flex-direction: column; gap: 20px; flex: none;">
+            <div class="jc-noprint" style="display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; width: 794px;">
+              <div style="display: flex; flex-direction: column; gap: 2px;">
+                <span style="font-size: 12px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase;">${l.label} · ${l.pageLabel}</span>
+                <span style="font-size: 13px; color: #4d4d4d;">${l.refLabel}</span>
+              </div>
+              <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
+                <div role="group" aria-label=${'Taille du texte, ' + l.label} style="display: flex; align-items: center; gap: 6px; padding: 0 4px 0 12px; min-height: 44px; border-radius: 999px; background: #fff; border: 1px solid #cccccc;">
+                  <span style="font-size: 13px; font-weight: 600; min-width: 64px;">${l.sizeLabel}</span>
+                  <button type="button" class="jc-btn" aria-label="Réduire le texte de cette lettre" onClick=${function () { self.setLetterSize(l.li, l.m.size - 0.5); }} style=${roundBtn(36)}>−</button>
+                  <button type="button" class="jc-btn" aria-label="Agrandir le texte de cette lettre" onClick=${function () { self.setLetterSize(l.li, l.m.size + 0.5); }} style=${roundBtn(36)}>+</button>
+                  ${l.m.manual ? html`<button type="button" class="jc-btn" onClick=${function () { self.setLetterSize(l.li, null); }} style="min-height: 36px; padding: 0 12px; border-radius: 999px; border: 0; background: #f4f4f2; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer;">Auto</button>` : null}
+                </div>
+                ${l.m.missing.length ? html`<span style="font-size: 12px; font-weight: 700; padding: 6px 12px; border-radius: 999px; background: #f5f0c7;">${l.m.missing.length === 1 ? '1 élément à compléter' : l.m.missing.length + ' éléments à compléter'}</span>` : null}
+                <button type="button" class="jc-btn" disabled=${s.busy} onClick=${function () { self.exportPdf(l.li); }} style=${smallBtn}>PDF</button>
+                <button type="button" class="jc-btn" disabled=${s.busy} onClick=${function () { self.exportDocx(l.li); }} style=${smallBtn}>Word</button>
+              </div>
+            </div>
+            ${l.pages.map(function (pg) { return renderPage(l, pg); })}
+          </div>`; })}
+        </div>
+      </div>
+
+      <div class="jc-meas" aria-hidden="true" style="position: absolute; left: -20000px; top: 0; width: 650px; visibility: hidden; pointer-events: none; line-height: 1.5;">
+        ${letters.map(function (l) { return html`<div style=${'font-size: ' + l.m.size + 'px;'}>${l.blocks.map(renderMeasureBlock)}</div>`; })}
+      </div>
+    </div>`;
+  }
+}
+
+preact.render(h(App), document.getElementById('app'));
+})();
+</script>
+</body>
+</html>
